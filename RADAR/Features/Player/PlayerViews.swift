@@ -123,13 +123,16 @@ enum MiniSwipe {
     }
 }
 
-/// Full-screen player over a gradient from the cover's colour. Drag down to close.
+/// Full-screen player: the cover bleeds into a glow of its own colours, and tucks into the corner
+/// when the queue opens. Drag down to close.
 struct NowPlayingScreen: View {
     @Environment(PlayerStore.self) private var player
     @Environment(LibraryStore.self) private var library
     @State private var scrubbing: Double?
     @State private var pull: CGFloat = 0
-    @State private var showQueue = false
+    @State private var panel = PlayerPanel.cover
+    @State private var coverSlot = CGRect.zero
+    @State private var queueFrame = CGRect.zero
     @State private var armed = false
     @State private var closing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,35 +151,51 @@ struct NowPlayingScreen: View {
                 if let track = player.current {
                     let catalog = DemoCatalog.shared
                     let art = catalog.art(for: track)
-                    LinearGradient(colors: [art.palette.tint, art.palette.tint.opacity(0.55), Color.radarBg], startPoint: .top, endPoint: .bottom)
-                        .ignoresSafeArea()
-                        .animation(.easeInOut(duration: 0.6), value: track.id)
+                    PlayerBackdrop(spec: art)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .id(track.id)
+                        .transition(.opacity)
+                    // Behind the controls, so the title can sit on the faded foot of the cover.
+                    MorphCover(progress: panel == .queue ? 1 : 0, spec: art,
+                               big: PlayerStage.coverFrame(size: geo.size, slot: coverSlot),
+                               small: PlayerStage.thumbFrame(size: geo.size, safeTop: Self.safeInsets.top),
+                               fullBleed: PlayerStage.isFullBleed(geo.size),
+                               onTap: { show(.cover) })
+                        .allowsHitTesting(panel == .queue)
+                        .id(track.id)
+                        .transition(.opacity)
                     VStack(spacing: 0) {
-                        topBar(track)
-                        Spacer(minLength: 12)
-                        ArtworkView(art)
-                            .aspectRatio(1, contentMode: .fit)
-                            .clipShape(.rect(cornerRadius: 10))
-                            .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
-                            .padding(.horizontal, 24)
-                            .frame(maxWidth: 460)
-                            .scaleEffect(player.isPlaying ? 1 : 0.9)
-                            .animation(RadarUI.Motion.settle, value: player.isPlaying)
-                            .accessibilityHidden(true)
-                        Spacer(minLength: 16)
+                        grabber
+                        if panel == .cover {
+                            Color.clear
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("player")) } action: { coverSlot = $0 }
+                        }
+                        // One title row in both layouts, so it travels up beside the thumbnail.
                         titleRow(track, catalog: catalog)
-                        scrubber
-                        controls
+                        if panel == .queue {
+                            QueueList()
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { queueFrame = $0 }
+                                .padding(.top, 8)
+                                // Arrives once the cover has made room, and leaves before it grows back.
+                                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.26)),
+                                                        removal: .opacity.animation(.easeOut(duration: 0.1))))
+                        }
+                        if PlayerStage.showsTransport(panel: panel, size: geo.size) {
+                            scrubber
+                            controls
+                        }
                         bottomRow(track)
                     }
-                    .padding(.horizontal, 24).padding(.bottom, 12)
-                    .padding(.top, Self.safeInsets.top).padding(.bottom, Self.safeInsets.bottom)
-                    .frame(maxWidth: 560)
+                    .padding(.horizontal, PlayerStage.inset)
+                    .padding(.top, Self.safeInsets.top).padding(.bottom, Self.safeInsets.bottom + 8)
+                    .frame(maxWidth: PlayerStage.column)
                 } else {
                     Color.radarBg.ignoresSafeArea()
                 }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .coordinateSpace(.named("player"))
+                .animation(.easeInOut(duration: 0.5), value: player.current?.id)
                 .foregroundStyle(.white)
                 .environment(\.colorScheme, .dark)
             }
@@ -185,19 +204,19 @@ struct NowPlayingScreen: View {
             .scaleEffect(1 - progress * 0.06, anchor: .bottom)
             .offset(y: SheetDismiss.follow(pull))
             .gesture(
-                DragGesture(minimumDistance: 8)
+                DragGesture(minimumDistance: 8, coordinateSpace: .global)
                     .onChanged { v in
-                        guard !closing, abs(v.translation.height) > abs(v.translation.width) || pull != 0 else { return }
+                        guard !closing, pull != 0 || (abs(v.translation.height) > abs(v.translation.width)
+                            && PlayerStage.allowsPull(panel: panel, start: v.startLocation, list: queueFrame)) else { return }
                         pull = v.translation.height
                         let past = SheetDismiss.shouldDismiss(translation: pull, predicted: pull, height: geo.size.height)
                         if past != armed { armed = past }
                     }
-                    .onEnded { v in release(v, height: geo.size.height) }
+                    .onEnded { v in if pull != 0 { release(v, height: geo.size.height) } }
             )
             .sensoryFeedback(.impact(weight: .light), trigger: armed)
         }
         .ignoresSafeArea()
-        .sheet(isPresented: $showQueue) { QueueSheet() }
         .transition(.asymmetric(insertion: .move(edge: .bottom), removal: .identity))
     }
 
@@ -230,40 +249,55 @@ struct NowPlayingScreen: View {
         }
     }
 
-    private func topBar(_ track: Track) -> some View {
-        HStack {
-            Button(action: close) { Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44) }
-                .accessibilityLabel("Close player")
-            Spacer()
-            VStack(spacing: 1) {
-                Text(player.isDemoPlayback ? "DEMO PLAYBACK" : "NOW PLAYING").font(.system(size: 10, weight: .bold)).kerning(1.6).opacity(0.7)
-                Text(DemoCatalog.shared.artistName(for: track)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+    private func show(_ next: PlayerPanel) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) { panel = next }
+    }
+
+    private var grabber: some View {
+        Button(action: close) {
+            VStack(spacing: 7) {
+                Capsule().fill(.white.opacity(0.7)).frame(width: 38, height: 5)
+                Text(player.isDemoPlayback ? "DEMO PLAYBACK" : "NOW PLAYING").font(.system(size: 10, weight: .bold)).kerning(1.6).opacity(0.75)
             }
-            Spacer()
-            Menu { TrackMenu(track: track) } label: { Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44) }
+            .padding(.top, 6)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(height: PlayerStage.grabberHeight, alignment: .top)
+            .contentShape(Rectangle())
         }
-        .padding(.top, 4)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close player")
     }
 
     private func titleRow(_ track: Track, catalog: DemoCatalog) -> some View {
-        HStack(alignment: .center) {
+        let compact = panel == .queue
+        return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.system(size: 24, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
-                Text(catalog.artistName(for: track)).font(.system(size: 16)).opacity(0.7).lineLimit(1)
+                Text(track.title).font(.system(size: compact ? 17 : 24, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                Text(catalog.artistName(for: track)).font(.system(size: compact ? 14 : 16)).opacity(0.7).lineLimit(1)
                 if let error = player.playbackError {
                     Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.radarSignal)
                 }
             }
+            // The two lines travel as one block; without this they cross over while the size changes.
+            .geometryGroup()
             Spacer(minLength: 8)
             Button { _ = library.toggleSave(track.id) } label: {
-                Image(systemName: library.isSaved(track.id) ? "heart.fill" : "heart").font(.system(size: 24))
+                Image(systemName: library.isSaved(track.id) ? "heart.fill" : "heart").font(.system(size: 22))
                     .foregroundStyle(library.isSaved(track.id) ? Color.radarSignal : .white)
                     .frame(width: 44, height: 44)
                     .symbolEffect(.bounce, value: library.isSaved(track.id))
             }
             .sensoryFeedback(.success, trigger: library.isSaved(track.id)) { _, new in new }
             .accessibilityLabel(library.isSaved(track.id) ? "Remove from Saved" : "Save")
+            Menu { TrackMenu(track: track) } label: {
+                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold))
+                    .frame(width: 32, height: 32).background(Circle().fill(.white.opacity(0.14)))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
         }
+        .padding(.leading, compact ? PlayerStage.thumb + 12 : 0)
+        .frame(minHeight: PlayerStage.thumb)
     }
 
     private var scrubber: some View {
@@ -317,8 +351,14 @@ struct NowPlayingScreen: View {
                 ShareLink(item: item) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)).frame(width: 44, height: 44) }
             }
             Spacer()
-            Button { showQueue = true } label: { Image(systemName: "list.bullet").font(.system(size: 20)).frame(width: 44, height: 44) }
-                .accessibilityLabel("Queue")
+            Button { show(panel.toggled) } label: {
+                Image(systemName: "list.bullet").font(.system(size: 20))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(.white.opacity(panel == .queue ? 0.2 : 0)))
+            }
+            .accessibilityLabel("Queue")
+            .accessibilityAddTraits(panel == .queue ? .isSelected : [])
+            .sensoryFeedback(.selection, trigger: panel)
         }
         .padding(.top, 4)
     }
@@ -353,58 +393,5 @@ enum SheetDismiss {
         guard abs(distance) > 1 else { return 0 }
         let v = Double(velocity / distance)
         return min(max(v, 0), 12)
-    }
-}
-
-private struct QueueSheet: View {
-    @Environment(PlayerStore.self) private var player
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            QueueList()
-                .navigationTitle("Queue")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
-        .tint(Color.radarAccentText)
-    }
-}
-
-struct QueueList: View {
-    @Environment(PlayerStore.self) private var player
-
-    var body: some View {
-        let catalog = DemoCatalog.shared
-        let tracks = player.queueTracks
-        if tracks.isEmpty {
-            ContentUnavailableView("Queue is empty", systemImage: "list.bullet", description: Text("Play something and it lines up here."))
-        } else {
-            List {
-                Section("\(tracks.count) in queue") {
-                    ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
-                        let current = i == player.queue.index
-                        Button { player.jump(to: i) } label: {
-                            HStack(spacing: 12) {
-                                ArtworkView(catalog.art(for: t)).frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 6))
-                                VStack(alignment: .leading) {
-                                    Text(t.title).foregroundStyle(current ? Color.radarAccentText : .primary).lineLimit(1)
-                                    Text(catalog.artistName(for: t)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                if current { Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.radarAccentText) }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions { Button(role: .destructive) { player.removeAt(i) } label: { Label("Remove", systemImage: "trash") } }
-                    }
-                }
-                if !player.upcomingTracks.isEmpty {
-                    Section { Button("Clear upcoming", role: .destructive) { withAnimation { player.clearUpcoming() } } }
-                }
-            }
-            .radarListBackground()
-        }
     }
 }
