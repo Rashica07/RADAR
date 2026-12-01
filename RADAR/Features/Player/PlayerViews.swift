@@ -3,6 +3,10 @@ import SwiftUI
 /// Spotify-style mini player: a rounded plate tinted from the cover, white ink, a hairline progress
 /// line at the bottom. Tap opens the full player; the buttons act in place.
 struct MiniPlayerBar: View {
+    /// The one-line form that sits between the two circles of the folded tab bar.
+    var compact = false
+    /// Whether the search circle takes the right end of the folded row.
+    var split = true
     @Environment(PlayerStore.self) private var player
     @Environment(LibraryStore.self) private var library
     @Environment(\.colorScheme) private var scheme
@@ -16,19 +20,24 @@ struct MiniPlayerBar: View {
         if let track = player.current {
             let catalog = DemoCatalog.shared
             let art = catalog.art(for: track)
-            let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: compact ? DockLayout.foldedSize / 2 : 12, style: .continuous)
+            let sides = DockLayout.miniSides(folded: compact, split: split)
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Button { withAnimation(RadarUI.Motion.layer) { player.expanded = true } } label: {
                         HStack(spacing: 10) {
-                            ArtworkView(art).frame(width: 40, height: 40).clipShape(.rect(cornerRadius: 6))
+                            ArtworkView(art).frame(width: compact ? 36 : 40, height: compact ? 36 : 40)
+                                .clipShape(.rect(cornerRadius: compact ? 18 : 6))
                                 .id(track.id)
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                             // Only the words travel with the finger; the plate stays and its colour morphs.
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(track.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                                Text(player.isDemoPlayback ? "Demo playback" : catalog.artistName(for: track))
-                                    .font(.system(size: 12)).opacity(0.7).lineLimit(1)
+                                if !compact {
+                                    Text(player.isDemoPlayback ? "Demo playback" : catalog.artistName(for: track))
+                                        .font(.system(size: 12)).opacity(0.7).lineLimit(1)
+                                        .transition(.dockExtra)
+                                }
                             }
                             .offset(x: dragX)
                             .blur(radius: min(abs(dragX) / 14, 9))
@@ -44,12 +53,15 @@ struct MiniPlayerBar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open player, \(track.title)")
-                    Button { _ = library.toggleSave(track.id) } label: {
-                        Image(systemName: library.isSaved(track.id) ? "heart.fill" : "heart")
-                            .font(.system(size: 18)).frame(width: 36, height: 40)
-                            .foregroundStyle(library.isSaved(track.id) ? Color.radarSignal : .white)
+                    if !compact {
+                        Button { _ = library.toggleSave(track.id) } label: {
+                            Image(systemName: library.isSaved(track.id) ? "heart.fill" : "heart")
+                                .font(.system(size: 18)).frame(width: 36, height: 40)
+                                .foregroundStyle(library.isSaved(track.id) ? Color.radarSignal : .white)
+                        }
+                        .accessibilityLabel(library.isSaved(track.id) ? "Remove from Saved" : "Save")
+                        .transition(.dockExtra)
                     }
-                    .accessibilityLabel(library.isSaved(track.id) ? "Remove from Saved" : "Save")
                     Button { player.toggle() } label: {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 20)).frame(width: 36, height: 40)
@@ -57,22 +69,36 @@ struct MiniPlayerBar: View {
                     }
                     .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 }
-                .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 6)
-                Capsule().fill(.white.opacity(0.25)).frame(height: 2).padding(.horizontal, 10).padding(.bottom, 6)
-                    .overlay(alignment: .leading) {
-                        GeometryReader { g in Capsule().fill(.white).frame(width: g.size.width * player.fraction) }
-                            .frame(height: 2).padding(.horizontal, 10).padding(.bottom, 6)
-                    }
+                .padding(.horizontal, compact ? 10 : 8).padding(.top, compact ? 0 : 8).padding(.bottom, compact ? 0 : 6)
+                if !compact {
+                    Capsule().fill(.white.opacity(0.25)).frame(height: 2).padding(.horizontal, 10).padding(.bottom, 6)
+                        .overlay(alignment: .leading) {
+                            GeometryReader { g in Capsule().fill(.white).frame(width: g.size.width * player.fraction) }
+                                .frame(height: 2).padding(.horizontal, 10).padding(.bottom, 6)
+                        }
+                        .transition(.dockExtra)
+                }
             }
+            .frame(height: compact ? DockLayout.foldedSize : DockLayout.miniSlot)
             .foregroundStyle(.white)
             .background(art.palette.tint, in: shape)
             .overlay(shape.strokeBorder(RadarUI.Hairline.color(scheme, emphasis: 1.4), lineWidth: 1))
             .highPriorityGesture(swipe)
             .sensoryFeedback(.impact(weight: .light), trigger: skips)
-            .padding(.horizontal, 26).padding(.bottom, 2)
+            .frame(height: DockLayout.miniSlot)
+            .padding(.leading, sides.leading).padding(.trailing, sides.trailing)
+            .padding(.bottom, DockLayout.miniGap)
             .animation(RadarUI.Motion.settle, value: track.id)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+private extension AnyTransition {
+    /// Parts only the open mini player has: gone before the plate moves far, back once it has arrived.
+    static var dockExtra: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.18)),
+                    removal: .opacity.animation(.easeOut(duration: 0.07)))
     }
 }
 
@@ -184,6 +210,7 @@ struct NowPlayingScreen: View {
                             scrubber
                             controls
                         }
+                        if PlayerStage.showsVolume(size: geo.size) { VolumeBar().padding(.top, 4) }
                         bottomRow(track)
                     }
                     .padding(.horizontal, PlayerStage.inset)
@@ -315,41 +342,44 @@ struct NowPlayingScreen: View {
 
     private var controls: some View {
         HStack {
-            Button { player.toggleShuffle() } label: {
-                Image(systemName: "shuffle").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(player.shuffle ? Color.radarAccent : .white).frame(width: 48, height: 48)
-            }.accessibilityLabel("Shuffle").accessibilityAddTraits(player.shuffle ? .isSelected : [])
             Spacer()
-            Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 28)).frame(width: 56, height: 56) }
-                .accessibilityLabel("Previous track")
+            transport("backward.fill", size: 32, label: "Previous track") { player.previous() }
             Spacer()
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30))
-                    .foregroundStyle(Color.radarCharcoal)
-                    .frame(width: 70, height: 70).background(Circle().fill(.white))
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(PressScale())
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            transport(player.isPlaying ? "pause.fill" : "play.fill", size: 46, label: player.isPlaying ? "Pause" : "Play") { player.toggle() }
             Spacer()
-            Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 28)).frame(width: 56, height: 56) }
-                .accessibilityLabel("Next track")
+            transport("forward.fill", size: 32, label: "Next track") { player.next() }
             Spacer()
-            Button { player.cycleRepeat() } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(player.repeatMode == .off ? .white : Color.radarAccent).frame(width: 48, height: 48)
-            }.accessibilityLabel("Repeat \(player.repeatMode.rawValue)")
         }
         .padding(.top, 4)
-        .sensoryFeedback(.selection, trigger: player.repeatMode)
-        .sensoryFeedback(.selection, trigger: player.shuffle)
+    }
+
+    private func transport(_ symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 72, height: 66)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(label)
     }
 
     private func bottomRow(_ track: Track) -> some View {
         HStack {
-            if let item = Optional("\(track.title) · \(DemoCatalog.shared.artistName(for: track))") {
-                ShareLink(item: item) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)).frame(width: 44, height: 44) }
+            ShareLink(item: "\(track.title) · \(DemoCatalog.shared.artistName(for: track))") {
+                Image(systemName: "square.and.arrow.up").font(.system(size: 18)).frame(width: 44, height: 44)
             }
+            Spacer()
+            HStack(spacing: 0) {
+                mode("shuffle", on: player.shuffle, label: "Shuffle") { player.toggleShuffle() }
+                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 22)
+                mode(player.repeatMode == .one ? "repeat.1" : "repeat", on: player.repeatMode != .off,
+                     label: "Repeat \(player.repeatMode.rawValue)") { player.cycleRepeat() }
+            }
+            .background(.white.opacity(0.1), in: Capsule())
+            .clipShape(Capsule())
+            .sensoryFeedback(.selection, trigger: player.repeatMode)
+            .sensoryFeedback(.selection, trigger: player.shuffle)
             Spacer()
             Button { show(panel.toggled) } label: {
                 Image(systemName: "list.bullet").font(.system(size: 20))
@@ -360,7 +390,22 @@ struct NowPlayingScreen: View {
             .accessibilityAddTraits(panel == .queue ? .isSelected : [])
             .sensoryFeedback(.selection, trigger: panel)
         }
-        .padding(.top, 4)
+        .padding(.top, 8)
+    }
+
+    /// One half of the shuffle / repeat capsule; lit when its mode is on.
+    private func mode(_ symbol: String, on: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(on ? Color.radarAccent : .white)
+                .frame(width: 62, height: 44)
+                // A plain rectangle, so the capsule around both halves does the rounding.
+                .background(Rectangle().fill(.white.opacity(on ? 0.14 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

@@ -9,6 +9,7 @@ struct MainTabs: View {
     @State private var selection = Tab.discover
     @State private var paths: [Tab: NavigationPath] = [:]
     @State private var topTicks: [Tab: Int] = [:]
+    @State private var folded = false
 
     enum Tab: Hashable, CaseIterable {
         case discover, trending, search, library
@@ -44,11 +45,16 @@ struct MainTabs: View {
             tabStack(.library) { LibraryScreen() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                MiniPlayerBar()
-                RadarTabBar(selection: $selection, title: \.title, symbol: \.symbol, onReselect: reselect)
+            RadarTabBar(selection: $selection, title: \.title, symbol: \.symbol, folded: folded, accessory: .search,
+                        onUnfold: { fold(false) }, onReselect: reselect) {
+                MiniPlayerBar(compact: folded, split: selection != .search)
             }
+            // Room for the mini player. It stays the same when the bar folds, so lists never jump.
+            .padding(.top, player.current == nil ? 0 : DockLayout.miniSlot + DockLayout.miniGap)
         }
+        .background(ScrollFoldWatcher(folded: folded, enabled: !player.expanded) { fold($0) })
+        .onChange(of: selection) { fold(false) }
+        .onChange(of: paths) { fold(false) }
     }
 }
 
@@ -58,6 +64,11 @@ extension MainTabs {
             .background(ScrollToTopTrigger(tick: topTicks[tab] ?? 0))
             .toolbar(.hidden, for: .tabBar)
             .tag(tab)
+    }
+
+    private func fold(_ value: Bool) {
+        guard folded != value else { return }
+        withAnimation(RadarUI.Motion.resolve(.spring(response: 0.45, dampingFraction: 0.8))) { folded = value }
     }
 
     /// Tapping the active tab: back out of a pushed screen first, otherwise scroll to the top.

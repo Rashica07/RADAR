@@ -53,6 +53,7 @@ enum ScrubBarMath {
 /// Pressing anywhere jumps there; the seek commits on release. VoiceOver can adjust it in steps.
 struct ScrubBar: View {
     let fraction: Double
+    var label = "Playback position"
     var onChange: (Double) -> Void = { _ in }
     var onCommit: (Double) -> Void
 
@@ -66,11 +67,14 @@ struct ScrubBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.25))
                 Capsule().fill(.white).frame(width: max(w * f, 0))
+            }
+            .frame(height: isDragging ? 9 : 5)
+            // An overlay, so the knob never makes the track itself taller.
+            .overlay(alignment: .leading) {
                 Circle().fill(.white).frame(width: 14, height: 14)
                     .offset(x: w * f - 7)
                     .opacity(isDragging ? 1 : 0)
             }
-            .frame(height: isDragging ? 8 : 4)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(
@@ -83,7 +87,7 @@ struct ScrubBar: View {
         }
         .frame(height: 28)
         .accessibilityElement()
-        .accessibilityLabel("Playback position")
+        .accessibilityLabel(label)
         .accessibilityValue("\(Int(fraction * 100)) percent")
         .accessibilityAdjustableAction { direction in
             switch direction {
@@ -107,19 +111,20 @@ enum Woosh {
 
 /// The bar and the bubble drawn as one liquid shape: both are blurred together and thresholded, so
 /// where the circle meets the bar the two flow into each other with a smooth neck. `x` is the
-/// bubble's centre; it is animatable, so the bubble rolls and the neck stretches and snaps.
+/// bubble's centre and `fold` how far the bar has folded (0 open, 1 two drops); both are animatable,
+/// so the bubble rolls, and on folding the bar pulls apart into a drop at each end.
 private struct GooPlate: View, Animatable {
     var x: CGFloat
+    var fold: CGFloat
     let to: CGFloat
-    let barTop: CGFloat
-    let barHeight: CGFloat
-    let bubbleCenterY: CGFloat
+    /// Whether a second drop (the search circle) separates on the right.
+    let split: Bool
     let bubble: CGFloat
     let fill: Color
 
-    var animatableData: CGFloat {
-        get { x }
-        set { x = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(x, fold) }
+        set { x = newValue.first; fold = newValue.second }
     }
 
     var body: some View {
@@ -127,21 +132,36 @@ private struct GooPlate: View, Animatable {
             context.addFilter(.alphaThreshold(min: 0.5, color: fill))
             context.addFilter(.blur(radius: 9))
             context.drawLayer { layer in
+                let f = min(max(fold, 0), 1)
+                let margin = DockLayout.margin, barTop = DockLayout.barTop, barHeight = DockLayout.barHeight
+                let drop = DockLayout.foldedSize, rowTop = DockLayout.rowTop
                 // 14 pt of margin all round so the blur has room and is not clipped.
-                let barRect = CGRect(x: 14, y: barTop, width: size.width - 28, height: barHeight)
-                layer.fill(Path(roundedRect: barRect, cornerRadius: barHeight / 2), with: .color(.black))
-                let r = bubble / 2
-                let tail = Woosh.tail(x: x, to: to)
+                let barRect = CGRect(x: margin, y: barTop, width: size.width - 2 * margin, height: barHeight)
+                let left = PlayerStage.lerp(barRect, CGRect(x: margin, y: rowTop, width: drop, height: drop), f)
+                layer.fill(Path(roundedRect: left, cornerRadius: left.height / 2), with: .color(.black))
+                if split, f > 0.01 {
+                    let right = PlayerStage.lerp(CGRect(x: size.width - margin - barHeight, y: barTop, width: barHeight, height: barHeight),
+                                                 CGRect(x: size.width - margin - drop, y: rowTop, width: drop, height: drop), f)
+                    layer.fill(Path(ellipseIn: right), with: .color(.black))
+                }
+                // The bubble sinks into the left drop as the bar folds.
+                let open = 1 - f
+                let bx = (x + margin) + (margin + drop / 2 - (x + margin)) * f
+                let by = (barTop + 2) + (rowTop + drop / 2 - (barTop + 2)) * f
+                let r = bubble / 2 * open
+                var tail = Woosh.tail(x: x, to: to)
+                tail.length *= open
                 // Tail: a stretched capsule trailing behind the bubble, thinner than the bubble so it reads as a smear.
                 if tail.length > 1 {
-                    let tailX = tail.direction > 0 ? x + 14 - tail.length : x + 14
-                    let h = bubble * 0.64
-                    layer.fill(Path(roundedRect: CGRect(x: tailX, y: bubbleCenterY + 2 - h / 2, width: tail.length, height: h), cornerRadius: h / 2), with: .color(.black))
+                    let tailX = tail.direction > 0 ? bx - tail.length : bx
+                    let h = bubble * 0.64 * open
+                    layer.fill(Path(roundedRect: CGRect(x: tailX, y: by + 2 - h / 2, width: tail.length, height: h), cornerRadius: h / 2), with: .color(.black))
                 }
+                guard open > 0.02 else { return }
                 // Hill: the bump on the bar's top edge that rides under the bubble, widening while it moves.
-                let hillW = 64 + tail.length * 0.5
-                layer.fill(Path(ellipseIn: CGRect(x: x + 14 - hillW / 2, y: barTop - 10, width: hillW, height: 34)), with: .color(.black))
-                layer.fill(Path(ellipseIn: CGRect(x: x + 14 - r, y: bubbleCenterY - r, width: bubble, height: bubble)), with: .color(.black))
+                let hillW = (64 + tail.length * 0.5) * open
+                layer.fill(Path(ellipseIn: CGRect(x: bx - hillW / 2, y: barTop - 10 + 44 * f, width: hillW, height: 34 * open)), with: .color(.black))
+                layer.fill(Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)), with: .color(.black))
             }
         }
     }
@@ -149,35 +169,45 @@ private struct GooPlate: View, Animatable {
 
 /// The app's tab bar: a rounded plate floating clear of the bottom and side edges. The active tab's
 /// icon becomes a mint circle that rises out of the bar; bar and circle are one liquid shape, so the
-/// bubble stretches out of the bar and flows across to the next tab on a bouncy spring.
-struct RadarTabBar<Tab: Hashable & CaseIterable>: View where Tab.AllCases: RandomAccessCollection {
+/// bubble stretches out of the bar and flows across to the next tab on a bouncy spring. Folded, it
+/// is the active tab in a circle on the left and `accessory` in a circle on the right.
+///
+/// `floating` is what rides above the bar (the mini player). The bar draws it between its plate and
+/// its circle, so while folding it passes over the plate and under the bubble. The caller reserves
+/// the room above the bar.
+struct RadarTabBar<Tab: Hashable & CaseIterable, Floating: View>: View where Tab.AllCases: RandomAccessCollection {
     @Binding var selection: Tab
     let title: (Tab) -> String
     let symbol: (Tab) -> String
+    var folded = false
+    /// The tab that keeps its own circle when folded.
+    var accessory: Tab?
+    var onUnfold: () -> Void = {}
     var onReselect: (Tab) -> Void = { _ in }
+    @ViewBuilder var floating: () -> Floating
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let barHeight: CGFloat = 64
     private let bubble: CGFloat = 62
-    private let barTop: CGFloat = 36
-    private let margin: CGFloat = 14
-    private let inset: CGFloat = 14
-    private var bubbleCenterY: CGFloat { barTop + 2 }
-    private var totalHeight: CGFloat { barTop + barHeight + margin }
 
     private var tabs: [Tab] { Array(Tab.allCases) }
     private var index: Int { tabs.firstIndex(of: selection) ?? 0 }
+    private var split: Bool { accessory != nil && accessory != selection }
 
     var body: some View {
         GeometryReader { geo in
+            let margin = DockLayout.margin, barTop = DockLayout.barTop, barHeight = DockLayout.barHeight
+            let drop = DockLayout.foldedSize, rowTop = DockLayout.rowTop
             let inner = geo.size.width - 2 * margin
             let slot = inner / CGFloat(max(tabs.count, 1))
             let cx = margin + slot * (CGFloat(index) + 0.5)
+            let icon: CGFloat = folded ? 44 : 50
+            let iconCentre = folded ? CGPoint(x: margin + drop / 2, y: rowTop + drop / 2) : CGPoint(x: cx, y: barTop + 2)
             ZStack(alignment: .topLeading) {
-                GooPlate(x: cx - margin, to: cx - margin, barTop: barTop, barHeight: barHeight, bubbleCenterY: bubbleCenterY, bubble: bubble, fill: plate)
-                    .frame(height: totalHeight)
+                GooPlate(x: cx - margin, fold: folded ? 1 : 0, to: cx - margin, split: split, bubble: bubble, fill: plate)
+                    // An explicit width: the wider mini player next to it must not stretch the plate.
+                    .frame(width: geo.size.width, height: DockLayout.barViewHeight)
                     .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.14), radius: 16, y: 6)
                     .allowsHitTesting(false)
 
@@ -202,6 +232,18 @@ struct RadarTabBar<Tab: Hashable & CaseIterable>: View where Tab.AllCases: Rando
                     }
                 }
                 .padding(.leading, margin).offset(y: barTop)
+                .opacity(folded ? 0 : 1)
+                // Labels leave before the bar pulls apart and return once it has closed up again.
+                .animation(.easeOut(duration: folded ? 0.08 : 0.18).delay(folded ? 0 : 0.16), value: folded)
+                .allowsHitTesting(!folded)
+                .accessibilityHidden(folded)
+
+                floating()
+                    .frame(width: geo.size.width + 2 * DockLayout.outer,
+                           height: DockLayout.miniSlot + DockLayout.miniGap, alignment: .bottom)
+                    // Above the bar when open; between the two circles when folded.
+                    .offset(x: -DockLayout.outer,
+                            y: -(DockLayout.miniSlot + DockLayout.miniGap) + (folded ? DockLayout.miniFoldOffset : 0))
 
                 Circle()
                     .fill(Color.radarAccent)
@@ -210,16 +252,44 @@ struct RadarTabBar<Tab: Hashable & CaseIterable>: View where Tab.AllCases: Rando
                             .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(Color.radarOnAccent)
                             .contentTransition(.symbolEffect(.replace))
+                            // Scaled, not re-sized: a new font size would draw a second icon that stays behind.
+                            .scaleEffect(folded ? 0.9 : 1)
                     )
-                    .frame(width: 50, height: 50)
-                    .offset(x: cx - 25, y: bubbleCenterY - 25)
+                    .frame(width: icon, height: icon)
+                    // Circle and icon travel as one.
+                    .geometryGroup()
+                    .offset(x: iconCentre.x - icon / 2, y: iconCentre.y - icon / 2)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+
+                if folded {
+                    Button(action: onUnfold) { Color.clear.frame(width: drop, height: drop).contentShape(Circle()) }
+                        .buttonStyle(.plain)
+                        .offset(x: margin, y: rowTop)
+                        .accessibilityLabel("Show tab bar, \(title(selection))")
+                }
+                if let accessory, split {
+                    Button {
+                        withAnimation(bubbleSpring) { selection = accessory }
+                        onUnfold()
+                    } label: {
+                        Image(systemName: symbol(accessory)).font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Color.secondary)
+                            .frame(width: drop, height: drop).contentShape(Circle())
+                    }
+                    .buttonStyle(PressScale())
+                    .offset(x: geo.size.width - margin - drop, y: rowTop)
+                    .opacity(folded ? 1 : 0)
+                    .animation(.easeOut(duration: folded ? 0.18 : 0.08).delay(folded ? 0.12 : 0), value: folded)
+                    .allowsHitTesting(folded)
+                    .accessibilityLabel(title(accessory))
+                    .accessibilityHidden(!folded)
+                }
             }
         }
-        .frame(height: totalHeight)
-        .padding(.horizontal, inset)
-        .padding(.bottom, 4)
+        .frame(height: DockLayout.barViewHeight)
+        .padding(.horizontal, DockLayout.outer)
+        .padding(.bottom, DockLayout.bottomPadding)
         .sensoryFeedback(.selection, trigger: selection)
     }
 

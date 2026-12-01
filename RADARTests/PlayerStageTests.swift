@@ -68,6 +68,13 @@ final class PlayerStageTests: XCTestCase {
         XCTAssertTrue(PlayerStage.showsTransport(panel: .queue, size: CGSize(width: 375, height: 667)))
     }
 
+    func testVolumeRowIsDroppedOnlyOnShortScreens() {
+        XCTAssertFalse(PlayerStage.showsVolume(size: landscape))
+        XCTAssertTrue(PlayerStage.showsVolume(size: phone))
+        XCTAssertTrue(PlayerStage.showsVolume(size: CGSize(width: 375, height: 667)))
+        XCTAssertTrue(PlayerStage.showsVolume(size: pad))
+    }
+
     func testDraggingTheQueueScrollsItInsteadOfClosingThePlayer() {
         let list = CGRect(x: 24, y: 180, width: 354, height: 340)
         XCTAssertFalse(PlayerStage.allowsPull(panel: .queue, start: CGPoint(x: 200, y: 300), list: list))

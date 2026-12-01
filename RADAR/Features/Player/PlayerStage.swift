@@ -22,6 +22,9 @@ enum PlayerStage {
     /// one song would fit.
     static func showsTransport(panel: PlayerPanel, size: CGSize) -> Bool { panel == .cover || size.height >= 500 }
 
+    /// A phone on its side has no height to spare for the volume row.
+    static func showsVolume(size: CGSize) -> Bool { size.height >= 500 }
+
     /// The big cover. `slot` is the free space between the grabber and the title, used by the card.
     static func coverFrame(size: CGSize, slot: CGRect) -> CGRect {
         if isFullBleed(size) {
