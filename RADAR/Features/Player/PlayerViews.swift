@@ -32,10 +32,10 @@ struct MiniPlayerBar: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                             // Only the words travel with the finger; the plate stays and its colour morphs.
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(track.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                                Text(track.title).scaledFont(14, .semibold, relativeTo: .subheadline).lineLimit(1)
                                 if !compact {
                                     Text(player.isDemoPlayback ? "Demo playback" : catalog.artistName(for: track))
-                                        .font(.system(size: 12)).opacity(0.7).lineLimit(1)
+                                        .scaledFont(12, relativeTo: .caption).opacity(0.7).lineLimit(1)
                                         .transition(.dockExtra)
                                 }
                             }
@@ -81,9 +81,14 @@ struct MiniPlayerBar: View {
             }
             .frame(height: compact ? DockLayout.foldedSize : DockLayout.miniSlot)
             .foregroundStyle(.white)
+            // Fixed-height plate: its text stops growing at a large size.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .background(art.palette.tint, in: shape)
             .overlay(shape.strokeBorder(RadarUI.Hairline.color(scheme, emphasis: 1.4), lineWidth: 1))
             .highPriorityGesture(swipe)
+            // The sideways swipe has no VoiceOver equivalent, so offer the same two moves as actions.
+            .accessibilityAction(named: "Next track") { player.next() }
+            .accessibilityAction(named: "Previous track") { player.skipBack() }
             .sensoryFeedback(.impact(weight: .light), trigger: skips)
             .frame(height: DockLayout.miniSlot)
             .padding(.leading, sides.leading).padding(.trailing, sides.trailing)
@@ -222,6 +227,8 @@ struct NowPlayingScreen: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .coordinateSpace(.named("player"))
+                // Past this size the fixed stack of cover, title, scrubber and controls would no longer fit.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .animation(.easeInOut(duration: 0.5), value: player.current?.id)
                 .foregroundStyle(.white)
                 .environment(\.colorScheme, .dark)
@@ -284,7 +291,7 @@ struct NowPlayingScreen: View {
         Button(action: close) {
             VStack(spacing: 7) {
                 Capsule().fill(.white.opacity(0.7)).frame(width: 38, height: 5)
-                Text(player.isDemoPlayback ? "DEMO PLAYBACK" : "NOW PLAYING").font(.system(size: 10, weight: .bold)).kerning(1.6).opacity(0.75)
+                Text(player.isDemoPlayback ? "DEMO PLAYBACK" : "NOW PLAYING").scaledFont(10, .bold, relativeTo: .caption2).kerning(1.6).opacity(0.75)
             }
             .padding(.top, 6)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -299,8 +306,8 @@ struct NowPlayingScreen: View {
         let compact = panel == .queue
         return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.system(size: compact ? 17 : 24, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
-                Text(catalog.artistName(for: track)).font(.system(size: compact ? 14 : 16)).opacity(0.7).lineLimit(1)
+                Text(track.title).scaledFont(compact ? 17 : 24, .bold, relativeTo: .title2).lineLimit(1).minimumScaleFactor(0.7)
+                Text(catalog.artistName(for: track)).scaledFont(compact ? 14 : 16, relativeTo: .body).opacity(0.7).lineLimit(1)
                 if let error = player.playbackError {
                     Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.radarSignal)
                 }
@@ -335,7 +342,7 @@ struct NowPlayingScreen: View {
                 Spacer()
                 Text("-" + Format.time(player.duration - (scrubbing ?? player.fraction) * player.duration))
             }
-            .font(.system(size: 12).monospacedDigit()).opacity(0.7)
+            .scaledFont(12, relativeTo: .caption, monospacedDigit: true).opacity(0.7)
         }
         .padding(.top, 8)
     }

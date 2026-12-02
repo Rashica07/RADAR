@@ -109,6 +109,32 @@ enum Woosh {
     }
 }
 
+/// A system font that follows the reader's text size. `Font.system(size:)` stays fixed, so text uses
+/// this instead; icons keep fixed sizes inside their 44 pt touch targets.
+private struct ScaledSystemFont: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    private let weight: Font.Weight
+    private let monospacedDigit: Bool
+
+    init(size: CGFloat, weight: Font.Weight, style: Font.TextStyle, monospacedDigit: Bool) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
+        self.weight = weight
+        self.monospacedDigit = monospacedDigit
+    }
+
+    func body(content: Content) -> some View {
+        let font = Font.system(size: size, weight: weight)
+        content.font(monospacedDigit ? font.monospacedDigit() : font)
+    }
+}
+
+extension View {
+    func scaledFont(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .body,
+                    monospacedDigit: Bool = false) -> some View {
+        modifier(ScaledSystemFont(size: size, weight: weight, style: style, monospacedDigit: monospacedDigit))
+    }
+}
+
 /// The bar and the bubble drawn as one liquid shape: both are blurred together and thresholded, so
 /// where the circle meets the bar the two flow into each other with a smooth neck. `x` is the
 /// bubble's centre and `fold` how far the bar has folded (0 open, 1 two drops); both are animatable,
@@ -220,7 +246,7 @@ struct RadarTabBar<Tab: Hashable & CaseIterable, Floating: View>: View where Tab
                             VStack(spacing: 4) {
                                 Image(systemName: symbol(tab)).font(.system(size: 19, weight: .semibold))
                                     .frame(height: 24).opacity(on ? 0 : 1)
-                                Text(title(tab)).font(.system(size: 10.5, weight: .semibold))
+                                Text(title(tab)).scaledFont(10.5, .semibold, relativeTo: .caption2)
                             }
                             .foregroundStyle(on ? Color.radarAccentText : Color.secondary)
                             .frame(width: slot, height: barHeight)
@@ -231,6 +257,8 @@ struct RadarTabBar<Tab: Hashable & CaseIterable, Floating: View>: View where Tab
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
+                // The bar has a fixed height, so its labels stop growing at a large size.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.leading, margin).offset(y: barTop)
                 .opacity(folded ? 0 : 1)
                 // Labels leave before the bar pulls apart and return once it has closed up again.

@@ -122,12 +122,12 @@ struct QueueList: View {
             VStack(spacing: 4) {
                 // Fixed above the list, so it stays when the list opens scrolled to the current song.
                 HStack {
-                    Text("Queue").font(.system(size: 17, weight: .bold))
-                    Text("\(tracks.count)").font(.system(size: 15).monospacedDigit()).opacity(0.6)
+                    Text("Queue").scaledFont(17, .bold, relativeTo: .headline)
+                    Text("\(tracks.count)").scaledFont(15, relativeTo: .subheadline, monospacedDigit: true).opacity(0.6)
                     Spacer()
                     if !player.upcomingTracks.isEmpty {
                         Button("Clear upcoming") { withAnimation { player.clearUpcoming() } }
-                            .font(.system(size: 13, weight: .semibold)).opacity(0.8)
+                            .scaledFont(13, .semibold, relativeTo: .footnote).opacity(0.8)
                             .frame(minHeight: 32)
                     }
                 }
@@ -155,9 +155,9 @@ struct QueueList: View {
                 HStack(spacing: 12) {
                     ArtworkView(catalog.art(for: t)).frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(t.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        Text(t.title).scaledFont(15, .semibold, relativeTo: .subheadline).lineLimit(1)
                             .foregroundStyle(current ? Color.radarAccent : .white)
-                        Text(catalog.artistName(for: t)).font(.system(size: 13)).opacity(0.65).lineLimit(1)
+                        Text(catalog.artistName(for: t)).scaledFont(13, relativeTo: .footnote).opacity(0.65).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }

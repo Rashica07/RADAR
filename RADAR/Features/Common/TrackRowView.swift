@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// How many lines a title may use. One keeps lists tidy; at accessibility text sizes a name that
+/// is cut after three letters is useless, so it may wrap.
+enum TextFit {
+    static func lines(for size: DynamicTypeSize) -> Int { size.isAccessibilitySize ? 3 : 1 }
+}
+
 /// A track in a native `List`: cover, title, artist and a trailing status. Tap plays; swipe saves
 /// or queues; the context menu has the rest. Uses system buttons, menus and swipe actions.
 struct TrackRowView: View {
@@ -12,9 +18,11 @@ struct TrackRowView: View {
     @Environment(PlayerStore.self) private var player
     @Environment(LibraryStore.self) private var library
     @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let catalog = DemoCatalog.shared
+        let lines = TextFit.lines(for: typeSize)
         let isCurrent = player.current?.id == track.id
         Button {
             player.play(track.id, in: context)
@@ -23,18 +31,18 @@ struct TrackRowView: View {
                 if let rank {
                     Text("\(rank)")
                         .font(.title3.weight(.semibold).monospacedDigit())
-                        .frame(width: 28)
+                        .frame(minWidth: 28)
                         .foregroundStyle(rank == 1 ? Color.radarAccentText : .primary)
                 }
                 ArtworkView(catalog.art(for: track))
                     .frame(width: 48, height: 48)
                     .clipShape(.rect(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.body.weight(.medium)).lineLimit(1)
+                    Text(track.title).font(.body.weight(.medium)).lineLimit(lines)
                         .foregroundStyle(isCurrent ? Color.radarAccentText : .primary)
                     HStack(spacing: 4) {
                         if track.explicit { Image(systemName: "e.square.fill").imageScale(.small) }
-                        Text(catalog.artistName(for: track)).lineLimit(1)
+                        Text(catalog.artistName(for: track)).lineLimit(lines)
                     }
                     .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -142,12 +150,14 @@ struct CoverTile: View {
     let title: String
     var subtitle: String?
     var width: CGFloat = 140
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let lines = TextFit.lines(for: typeSize) == 1 ? 1 : 2
         VStack(alignment: .leading, spacing: 6) {
             ArtworkView(art).frame(width: width, height: width).clipShape(.rect(cornerRadius: 8))
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-            if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(lines)
+            if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(lines) }
         }
         .frame(width: width, alignment: .leading)
         .accessibilityElement(children: .combine)
